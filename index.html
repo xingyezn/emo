@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>熊猫头表情模仿秀</title>
+    
+    <script src="./face-api.min.js"></script>
+
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #2c3e50;
+            font-family: 'Microsoft YaHei', sans-serif;
+            color: white;
+            overflow: hidden;
+        }
+
+        h1 { margin-bottom: 20px; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); }
+
+        .container {
+            display: flex;
+            gap: 30px;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        /* 视频区域 */
+        .video-wrapper {
+            position: relative;
+            border: 5px solid #fff;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            width: 640px;
+            height: 480px;
+            background: #000;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* 镜像翻转 */
+        }
+
+        /* 表情包展示区域 */
+        .meme-box {
+            width: 320px;
+            height: 320px;
+            background: #fff;
+            border-radius: 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            border: 8px solid #95a5a6;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            transition: all 0.2s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .meme-image {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            transition: transform 0.1s;
+        }
+
+        .meme-tag {
+            position: absolute;
+            bottom: 10px;
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.9);
+            padding: 20px 40px;
+            border-radius: 10px;
+            z-index: 100;
+            font-size: 18px;
+            white-space: pre-line; 
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading">正在初始化系统...</div>
+
+    <h1>🐼 熊猫头表情模仿秀</h1>
+
+    <div class="container">
+        <div class="video-wrapper">
+            <video id="video" autoplay muted></video>
+        </div>
+
+        <div class="meme-box" id="memeBox">
+            <img id="memeImg" class="meme-image" src="./images/neutral.jpg" alt="表情包" onerror="this.onerror=null; this.src='https://via.placeholder.com/300x300?text=Wait...';">
+            <div class="meme-tag" id="memeTag">等待识别...</div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const memeImg = document.getElementById('memeImg');
+        const memeTag = document.getElementById('memeTag');
+        const memeBox = document.getElementById('memeBox');
+        const loadingDiv = document.getElementById('loading');
+
+        // 日志辅助函数，把错误直接打印在屏幕上
+        function log(msg) {
+            console.log(msg);
+            loadingDiv.innerText = msg;
+        }
+
+        // ==========================================
+        // 0. 检查库是否加载成功
+        // ==========================================
+        if (typeof faceapi === 'undefined') {
+            loadingDiv.innerHTML = "<span style='color:red'>❌ 错误：faceapi 未定义。<br>请确认目录下有 face.js 文件且 HTML 已正确引用。</span>";
+            throw new Error("Library not loaded");
+        }
+
+        // ==========================================
+        // 1. 配置区
+        // ==========================================
+        const assetsPath = './images/';
+        const expressionMap = {
+            neutral:   { img: 'neutral.jpg',   text: '内心毫无波动', color: '#95a5a6' },
+            happy:     { img: 'happy.jpg',     text: '嘿嘿嘿',       color: '#f1c40f' }, 
+            sad:       { img: 'sad.jpg',       text: '宝宝心里苦',   color: '#3498db' },
+            angry:     { img: 'angry.jpg',     text: '我生气了！',   color: '#e74c3c' },
+            fearful:   { img: 'fearful.jpg',   text: '吓死宝宝了',   color: '#9b59b6' },
+            disgusted: { img: 'disgusted.jpg', text: '咦~ 嫌弃',     color: '#2ecc71' },
+            surprised: { img: 'surprised.jpg', text: '纳尼？！',     color: '#e67e22' }
+        };
+
+        const MODEL_URL = './models'; // 确保 models 文件夹里有 json 和 shard 文件
+
+        // ==========================================
+        // 2. 加载模型并启动
+        // ==========================================
+        log("正在加载 AI 模型 (TinyFace + Expressions)...");
+
+        Promise.all([
+            faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+            faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL)
+        ]).then(() => {
+            log("✅ 模型加载成功！正在启动摄像头...");
+            startVideo();
+        }).catch(err => {
+            console.error(err);
+            loadingDiv.innerHTML = "<span style='color:red'>❌ 模型加载失败！<br>请检查控制台(F12)的红色报错。<br>通常是 models 文件夹里缺文件或文件名不对。</span>";
+        });
+
+        function startVideo() {
+            navigator.mediaDevices.getUserMedia({ video: {} })
+                .then(stream => {
+                    video.srcObject = stream;
+                    log("✅ 摄像头已启动，请正对屏幕");
+                    setTimeout(() => { loadingDiv.style.display = 'none'; }, 1000);
+                })
+                .catch(err => {
+                    log("❌ 无法启动摄像头: " + err);
+                });
+        }
+
+        // ==========================================
+        // 3. 循环检测逻辑
+        // ==========================================
+        video.addEventListener('play', () => {
+            setInterval(async () => {
+                // 只有视频在播放且模型已加载时才运行
+                if (!video.srcObject) return;
+
+                const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+                    .withFaceExpressions();
+
+                if (detections.length > 0) {
+                    const expressions = detections[0].expressions;
+                    const bestExpression = Object.keys(expressions).reduce((a, b) => 
+                        expressions[a] > expressions[b] ? a : b
+                    );
+
+                    // 只有置信度 > 0.4 才切换，避免乱跳
+                    if (expressions[bestExpression] > 0.4) {
+                        updateMeme(bestExpression);
+                    }
+                }
+            }, 200); // 每200毫秒检测一次
+        });
+
+        let currentExpression = '';
+        function updateMeme(expression) {
+            if (currentExpression === expression) return;
+            currentExpression = expression;
+
+            const data = expressionMap[expression] || expressionMap.neutral;
+            
+            // 更新图片和文字
+            memeImg.src = assetsPath + data.img;
+            memeTag.innerText = data.text;
+            memeBox.style.borderColor = data.color;
+
+            // 动画
+            memeImg.style.transform = "scale(0.8)";
+            setTimeout(() => { memeImg.style.transform = "scale(1)"; }, 100);
+        }
+    </script>
+</body>
+</html>
